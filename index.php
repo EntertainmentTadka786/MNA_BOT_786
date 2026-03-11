@@ -1,163 +1,149 @@
 <?php
-// Enable error reporting
+// Database path with persistence
+$data_dir = __DIR__ . '/data';
+if (!file_exists($data_dir)) {
+    mkdir($data_dir, 0777, true);
+}
+
+define('DB_FILE', $data_dir . '/movies.db');
+define('USERS_FILE', $data_dir . '/users.json');
+define('STATS_FILE', $data_dir . '/bot_stats.json');
+define('SETTINGS_FILE', $data_dir . '/settings.json');
+define('CSV_FILE', $data_dir . '/movies.csv');
+define('BACKUP_DIR', $data_dir . '/backups/');
 ini_set('display_errors', 1);
 ini_set('display_startup_errors', 1);
 error_reporting(E_ALL);
 
-// -------------------- CONFIG --------------------
-// SECURITY NOTE: In production, use environment variables or config file
-define('BOT_TOKEN', '8315381064:AAGk0FGVGmB8j5SjpBvW3rD3_kQHe_hyOWU');
-define('CHANNEL_ID', '-1002831038104');
-define('GROUP_CHANNEL_ID', '-1002831038104');
+define('BOT_TOKEN', getenv('BOT_TOKEN') ?: '8315381064:AAGk0FGVGmB8j5SjpBvW3rD3_kQHe_hyOWU');
+define('API_ID', getenv('API_ID') ?: '21944581');
+define('API_HASH', getenv('API_HASH') ?: '7b1c174a5cd3466e25a976c39a791737');
+define('ADMIN_ID', getenv('ADMIN_ID') ?: '1080317415');
+define('BOT_USERNAME', getenv('BOT_USERNAME') ?: '@EntertainmentTadkaBot');
+define('CHANNEL_USERNAME_1', getenv('CHANNEL_USERNAME_1') ?: '@EntertainmentTadka786');
+define('CHANNEL_ID_1', getenv('CHANNEL_ID_1') ?: '-1003181705395');
+define('CHANNEL_USERNAME_2', getenv('CHANNEL_USERNAME_2') ?: '@Entertainment_Tadka_Serial_786');
+define('CHANNEL_ID_2', getenv('CHANNEL_ID_2') ?: '-1003614546520');
+define('CHANNEL_USERNAME_3', getenv('CHANNEL_USERNAME_3') ?: '@threater_print_movies');
+define('CHANNEL_ID_3', getenv('CHANNEL_ID_3') ?: '-1002831605258');
+define('CHANNEL_USERNAME_4', getenv('CHANNEL_USERNAME_4') ?: '@ETBackup');
+define('CHANNEL_ID_4', getenv('CHANNEL_ID_4') ?: '-1002964109368');
+define('PRIVATE_CHANNEL_1', getenv('PRIVATE_CHANNEL_1') ?: '-1003251791991');
+define('PRIVATE_CHANNEL_2', getenv('PRIVATE_CHANNEL_2') ?: '-1002337293281');
+define('REQUEST_GROUP_USERNAME', getenv('REQUEST_GROUP_USERNAME') ?: '@EntertainmentTadka7860');
+define('REQUEST_GROUP_ID', getenv('REQUEST_GROUP_ID') ?: '-1003083386043');
 define('CSV_FILE', 'movies.csv');
+define('DB_FILE', 'movies.db');
 define('USERS_FILE', 'users.json');
 define('STATS_FILE', 'bot_stats.json');
+define('SETTINGS_FILE', 'settings.json');
 define('BACKUP_DIR', 'backups/');
 define('CACHE_EXPIRY', 300);
 define('ITEMS_PER_PAGE', 5);
-// ------------------------------------------------
+define('SEARCH_COOLDOWN', 5);
+define('AUTO_DELETE_TEXT', 10);
+define('AUTO_DELETE_RESULTS', 60);
+define('AUTO_DELETE_FILES', 120);
 
-// File initialization
+$pdo = null;
+$user_settings = [];
+$channel_list = [
+    ['id' => CHANNEL_ID_1, 'username' => CHANNEL_USERNAME_1, 'type' => 'public'],
+    ['id' => CHANNEL_ID_2, 'username' => CHANNEL_USERNAME_2, 'type' => 'public'],
+    ['id' => CHANNEL_ID_3, 'username' => CHANNEL_USERNAME_3, 'type' => 'public'],
+    ['id' => CHANNEL_ID_4, 'username' => CHANNEL_USERNAME_4, 'type' => 'public'],
+    ['id' => PRIVATE_CHANNEL_1, 'username' => 'private_1', 'type' => 'private'],
+    ['id' => PRIVATE_CHANNEL_2, 'username' => 'private_2', 'type' => 'private']
+];
+
+if (!file_exists(DB_FILE)) {
+    $pdo = new PDO("sqlite:" . DB_FILE);
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->exec("CREATE VIRTUAL TABLE movies USING fts5(
+        movie_name, 
+        message_id, 
+        channel_id, 
+        file_id, 
+        caption, 
+        date, 
+        file_size, 
+        quality, 
+        content
+    )");
+    $pdo->exec("CREATE TABLE movie_metadata(
+        id INTEGER PRIMARY KEY,
+        movie_name TEXT,
+        message_id TEXT,
+        channel_id TEXT,
+        file_id TEXT,
+        caption TEXT,
+        date TEXT,
+        file_size INTEGER,
+        quality TEXT,
+        views INTEGER DEFAULT 0,
+        downloads INTEGER DEFAULT 0
+    )");
+} else {
+    $pdo = new PDO("sqlite:" . DB_FILE);
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+}
+
 if (!file_exists(USERS_FILE)) {
-    file_put_contents(USERS_FILE, json_encode(['users' => [], 'total_requests' => 0, 'message_logs' => []]));
+    file_put_contents(USERS_FILE, json_encode(['users' => [], 'total_requests' => 0, 'cooldown' => []]));
     @chmod(USERS_FILE, 0666);
-}
-
-// ==============================
-// TEMPORARY MAINTENANCE MODE
-// ==============================
-$MAINTENANCE_MODE = true;
-
-if ($MAINTENANCE_MODE) {
-    if (isset($update['message'])) {
-        $chat_id = $update['message']['chat']['id'];
-        $maintenance_msg = "🛠️ <b>Bot Under Maintenance</b>\n\n";
-        $maintenance_msg .= "We're temporarily unavailable for updates.\n";
-        $maintenance_msg .= "Will be back in few days!\n\n";
-        $maintenance_msg .= "Thanks for patience 🙏";
-        sendMessage($chat_id, $maintenance_msg, null, 'HTML');
-    }
-    exit;
-}
-
-if (!file_exists(CSV_FILE)) {
-    file_put_contents(CSV_FILE, "movie_name,message_id,date\n");
-    @chmod(CSV_FILE, 0666);
 }
 
 if (!file_exists(STATS_FILE)) {
     file_put_contents(STATS_FILE, json_encode([
-        'total_movies' => 0, 
-        'total_users' => 0, 
-        'total_searches' => 0, 
+        'total_movies' => 0, 'total_users' => 0, 'total_searches' => 0, 
+        'total_requests' => 0, 'auto_scan' => true, 'last_scan' => null,
         'last_updated' => date('Y-m-d H:i:s')
     ]));
     @chmod(STATS_FILE, 0666);
+}
+
+if (!file_exists(SETTINGS_FILE)) {
+    $default_settings = [
+        'auto_scan' => true,
+        'spoiler_mode' => false,
+        'top_results' => 10,
+        'priority_sorting' => 'size',
+        'result_layout' => 'buttons',
+        'search_cooldown' => 5,
+        'auto_delete_text' => 10,
+        'auto_delete_results' => 60,
+        'auto_delete_files' => 120,
+        'send_all_button' => true
+    ];
+    file_put_contents(SETTINGS_FILE, json_encode($default_settings, JSON_PRETTY_PRINT));
+    @chmod(SETTINGS_FILE, 0666);
 }
 
 if (!file_exists(BACKUP_DIR)) {
     @mkdir(BACKUP_DIR, 0777, true);
 }
 
-// memory caches
-$movie_messages = array();
-$movie_cache = array();
-$waiting_users = array();
+$user_cooldown = [];
+$delete_queue = [];
 
-// ==============================
-// Stats
-// ==============================
-function update_stats($field, $increment = 1) {
-    if (!file_exists(STATS_FILE)) return;
-    $stats = json_decode(file_get_contents(STATS_FILE), true);
-    $stats[$field] = ($stats[$field] ?? 0) + $increment;
-    $stats['last_updated'] = date('Y-m-d H:i:s');
-    file_put_contents(STATS_FILE, json_encode($stats, JSON_PRETTY_PRINT));
-}
-
-function get_stats() {
-    if (!file_exists(STATS_FILE)) return [];
-    return json_decode(file_get_contents(STATS_FILE), true);
-}
-
-// ==============================
-// Caching / CSV loading
-// ==============================
-function load_and_clean_csv($filename = CSV_FILE) {
-    global $movie_messages;
-    if (!file_exists($filename)) {
-        file_put_contents($filename, "movie_name,message_id,date\n");
-        return [];
+function init_user_settings($user_id) {
+    global $user_settings;
+    if (!isset($user_settings[$user_id])) {
+        $default = json_decode(file_get_contents(SETTINGS_FILE), true);
+        $default['spoiler_mode'] = false;
+        $default['result_layout'] = 'buttons';
+        $default['send_all_button'] = true;
+        $user_settings[$user_id] = $default;
     }
-
-    $data = [];
-    $handle = fopen($filename, "r");
-    if ($handle !== FALSE) {
-        $header = fgetcsv($handle);
-        while (($row = fgetcsv($handle)) !== FALSE) {
-            if (count($row) >= 3 && (!empty(trim($row[0])))) {
-                $movie_name = trim($row[0]);
-                $message_id_raw = isset($row[1]) ? trim($row[1]) : '';
-                $date = isset($row[2]) ? trim($row[2]) : '';
-                $video_path = isset($row[3]) ? trim($row[3]) : '';
-
-                $entry = [
-                    'movie_name' => $movie_name,
-                    'message_id_raw' => $message_id_raw,
-                    'date' => $date,
-                    'video_path' => $video_path
-                ];
-                if (is_numeric($message_id_raw)) {
-                    $entry['message_id'] = intval($message_id_raw);
-                } else {
-                    $entry['message_id'] = null;
-                }
-
-                $data[] = $entry;
-
-                $movie = strtolower($movie_name);
-                if (!isset($movie_messages[$movie])) $movie_messages[$movie] = [];
-                $movie_messages[$movie][] = $entry;
-            }
-        }
-        fclose($handle);
-    }
-
-    $stats = json_decode(file_get_contents(STATS_FILE), true);
-    $stats['total_movies'] = count($data);
-    $stats['last_updated'] = date('Y-m-d H:i:s');
-    file_put_contents(STATS_FILE, json_encode($stats, JSON_PRETTY_PRINT));
-
-    $handle = fopen($filename, "w");
-    fputcsv($handle, array('movie_name','message_id','date','video_path'));
-    foreach ($data as $row) {
-        fputcsv($handle, [$row['movie_name'], $row['message_id_raw'], $row['date'], $row['video_path']]);
-    }
-    fclose($handle);
-
-    return $data;
+    return $user_settings[$user_id];
 }
 
-function get_cached_movies() {
-    global $movie_cache;
-    if (!empty($movie_cache) && (time() - $movie_cache['timestamp']) < CACHE_EXPIRY) {
-        return $movie_cache['data'];
-    }
-    $movie_cache = [
-        'data' => load_and_clean_csv(),
-        'timestamp' => time()
-    ];
-    return $movie_cache['data'];
+function save_user_settings($user_id, $settings) {
+    global $user_settings;
+    $user_settings[$user_id] = $settings;
 }
 
-function load_movies_from_csv() {
-    return get_cached_movies();
-}
-
-// ==============================
-// Telegram API helpers
-// ==============================
-function apiRequest($method, $params = array(), $is_multipart = false) {
+function apiRequest($method, $params = [], $is_multipart = false) {
     $url = "https://api.telegram.org/bot" . BOT_TOKEN . "/" . $method;
     if ($is_multipart) {
         $ch = curl_init();
@@ -166,884 +152,761 @@ function apiRequest($method, $params = array(), $is_multipart = false) {
         curl_setopt($ch, CURLOPT_POSTFIELDS, $params);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         $res = curl_exec($ch);
-        if ($res === false) {
-            error_log("CURL ERROR: " . curl_error($ch));
-        }
         curl_close($ch);
+        return $res;
     } else {
-        $options = array(
-            'http' => array(
-                'method' => 'POST',
-                'content' => http_build_query($params),
-                'header' => "Content-Type: application/x-www-form-urlencoded\r\n"
-            )
-        );
+        $options = ['http' => ['method' => 'POST', 'content' => http_build_query($params), 'header' => "Content-Type: application/x-www-form-urlencoded\r\n"]];
         $context = stream_context_create($options);
-        $result = @file_get_contents($url, false, $context);
-        if ($result === false) {
-            error_log("apiRequest failed for method $method");
-        }
-        return $result;
+        return @file_get_contents($url, false, $context);
     }
 }
 
-function sendMessage($chat_id, $text, $reply_markup = null, $parse_mode = null) {
-    $data = [
-        'chat_id' => $chat_id,
-        'text' => $text
-    ];
+function sendMessage($chat_id, $text, $reply_markup = null, $parse_mode = 'HTML', $delete_after = null) {
+    global $delete_queue;
+    $data = ['chat_id' => $chat_id, 'text' => $text];
     if ($reply_markup) $data['reply_markup'] = json_encode($reply_markup);
     if ($parse_mode) $data['parse_mode'] = $parse_mode;
     $result = apiRequest('sendMessage', $data);
-    return json_decode($result, true);
+    $res = json_decode($result, true);
+    if ($res && $res['ok'] && $delete_after) {
+        $msg_id = $res['result']['message_id'];
+        $delete_queue[] = ['chat_id' => $chat_id, 'message_id' => $msg_id, 'time' => time() + $delete_after];
+    }
+    return $res;
 }
 
-function copyMessage($chat_id, $from_chat_id, $message_id) {
-    return apiRequest('copyMessage', [
-        'chat_id' => $chat_id,
-        'from_chat_id' => $from_chat_id,
-        'message_id' => $message_id
-    ]);
+function copyMessage($chat_id, $from_chat_id, $message_id, $caption = null, $delete_after = null) {
+    global $delete_queue;
+    $data = ['chat_id' => $chat_id, 'from_chat_id' => $from_chat_id, 'message_id' => $message_id];
+    if ($caption) $data['caption'] = $caption;
+    $result = apiRequest('copyMessage', $data);
+    $res = json_decode($result, true);
+    if ($res && $res['ok'] && $delete_after) {
+        $msg_id = $res['result']['message_id'];
+        $delete_queue[] = ['chat_id' => $chat_id, 'message_id' => $msg_id, 'time' => time() + $delete_after];
+    }
+    return $res;
 }
 
-function forwardMessage($chat_id, $from_chat_id, $message_id) {
-    $result = apiRequest('forwardMessage', [
-        'chat_id' => $chat_id,
-        'from_chat_id' => $from_chat_id,
-        'message_id' => $message_id
-    ]);
-    return $result;
+function editMessage($chat_id, $message_id, $text, $reply_markup = null) {
+    $data = ['chat_id' => $chat_id, 'message_id' => $message_id, 'text' => $text];
+    if ($reply_markup) $data['reply_markup'] = json_encode($reply_markup);
+    return apiRequest('editMessageText', $data);
 }
 
-function answerCallbackQuery($callback_query_id, $text = null) {
+function deleteMessage($chat_id, $message_id) {
+    return apiRequest('deleteMessage', ['chat_id' => $chat_id, 'message_id' => $message_id]);
+}
+
+function answerCallbackQuery($callback_query_id, $text = null, $alert = false) {
     $data = ['callback_query_id' => $callback_query_id];
     if ($text) $data['text'] = $text;
+    if ($alert) $data['show_alert'] = true;
     apiRequest('answerCallbackQuery', $data);
 }
 
-function editMessage($chat_id, $message_obj, $new_text, $reply_markup = null) {
-    if (is_array($message_obj) && isset($message_obj['message_id'])) {
-        $data = [
-            'chat_id' => $chat_id,
-            'message_id' => $message_obj['message_id'],
-            'text' => $new_text
-        ];
-        if ($reply_markup) $data['reply_markup'] = json_encode($reply_markup);
-        apiRequest('editMessageText', $data);
-    }
-}
-
-// ==============================
-// DELIVERY LOGIC - FIXED (CHANNEL NAME & VIEWS WILL SHOW)
-// ==============================
-function deliver_item_to_chat($chat_id, $item) {
-    if (!empty($item['message_id']) && is_numeric($item['message_id'])) {
-        // FORWARD use karo - channel name & views dikhenge
-        $result = json_decode(forwardMessage($chat_id, CHANNEL_ID, $item['message_id']), true);
-        
-        if ($result && $result['ok']) {
-            return true;
-        } else {
-            // Agar forward fail ho, toh copy as fallback
-            copyMessage($chat_id, CHANNEL_ID, $item['message_id']);
-            return true;
+function process_delete_queue() {
+    global $delete_queue;
+    $now = time();
+    foreach ($delete_queue as $i => $item) {
+        if ($now >= $item['time']) {
+            deleteMessage($item['chat_id'], $item['message_id']);
+            unset($delete_queue[$i]);
         }
     }
-
-    // Agar message_id nahi hai toh simple text bhejo
-    $text = "🎬 " . ($item['movie_name'] ?? 'Unknown') . "\n";
-    $text .= "Ref: " . ($item['message_id_raw'] ?? 'N/A') . "\n";
-    $text .= "Date: " . ($item['date'] ?? 'N/A') . "\n";
-    sendMessage($chat_id, $text, null, 'HTML');
-    return false;
 }
 
-// ==============================
-// Pagination helpers
-// ==============================
-function get_all_movies_list() {
-    $all = get_cached_movies();
-    return $all;
-}
-
-function paginate_movies(array $all, int $page): array {
-    $total = count($all);
-    if ($total === 0) {
-        return [
-            'total' => 0,
-            'total_pages' => 1, 
-            'page' => 1,
-            'slice' => []
-        ];
-    }
+function scan_channel_old_posts($channel_id, $limit = 100) {
+    global $pdo;
+    $offset = 0;
+    $stats = json_decode(file_get_contents(STATS_FILE), true);
+    if (!$stats['auto_scan']) return;
     
-    $total_pages = (int)ceil($total / ITEMS_PER_PAGE);
-    $page = max(1, min($page, $total_pages)); // Boundary check
-    $start = ($page - 1) * ITEMS_PER_PAGE;
-    
-    return [
-        'total' => $total,
-        'total_pages' => $total_pages,
-        'page' => $page,
-        'slice' => array_slice($all, $start, ITEMS_PER_PAGE)
-    ];
-}
-
-function forward_page_movies($chat_id, array $page_movies) {
-    $total = count($page_movies);
-    if ($total === 0) return;
-    
-    // Progress message bhejo
-    $progress_msg = sendMessage($chat_id, "⏳ Forwarding {$total} movies...");
-    
-    $i = 1;
-    $success_count = 0;
-    
-    foreach ($page_movies as $m) {
-        $success = deliver_item_to_chat($chat_id, $m);
-        if ($success) $success_count++;
+    while (true) {
+        $result = apiRequest('getChatHistory', [
+            'chat_id' => $channel_id,
+            'limit' => $limit,
+            'offset' => $offset
+        ]);
+        $data = json_decode($result, true);
+        if (!$data || !$data['ok'] || empty($data['result'])) break;
         
-        // Har 3 movies ke baad progress update karo
-        if ($i % 3 === 0) {
-            editMessage($chat_id, $progress_msg, "⏳ Forwarding... ({$i}/{$total})");
+        foreach ($data['result'] as $msg) {
+            $msg_id = $msg['message_id'];
+            $caption = '';
+            $file_id = '';
+            $file_size = 0;
+            
+            if (isset($msg['video'])) {
+                $caption = $msg['caption'] ?? $msg['video']['file_name'] ?? 'Video';
+                $file_id = $msg['video']['file_id'];
+                $file_size = $msg['video']['file_size'] ?? 0;
+            } elseif (isset($msg['document'])) {
+                $caption = $msg['caption'] ?? $msg['document']['file_name'] ?? 'Document';
+                $file_id = $msg['document']['file_id'];
+                $file_size = $msg['document']['file_size'] ?? 0;
+            } elseif (isset($msg['text'])) {
+                $caption = $msg['text'];
+            } else continue;
+            
+            $quality = 'Unknown';
+            if (stripos($caption, '1080p') !== false) $quality = '1080p';
+            elseif (stripos($caption, '720p') !== false) $quality = '720p';
+            elseif (stripos($caption, '480p') !== false) $quality = '480p';
+            
+            $stmt = $pdo->prepare("INSERT OR IGNORE INTO movie_metadata (movie_name, message_id, channel_id, file_id, caption, date, file_size, quality) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+            $stmt->execute([$caption, $msg_id, $channel_id, $file_id, $caption, date('d-m-Y'), $file_size, $quality]);
+            
+            $stmt = $pdo->prepare("INSERT INTO movies (movie_name, message_id, channel_id, file_id, caption, date, file_size, quality, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+            $search_content = $caption . ' ' . $quality;
+            $stmt->execute([$caption, $msg_id, $channel_id, $file_id, $caption, date('d-m-Y'), $file_size, $quality, $search_content]);
         }
         
-        usleep(500000); // 0.5 second delay
-        $i++;
+        $offset += $limit;
+        if (count($data['result']) < $limit) break;
+        usleep(500000);
     }
     
-    // Final progress update
-    editMessage($chat_id, $progress_msg, "✅ Successfully forwarded {$success_count}/{$total} movies");
+    $stats['last_scan'] = date('Y-m-d H:i:s');
+    file_put_contents(STATS_FILE, json_encode($stats, JSON_PRETTY_PRINT));
 }
 
-function build_totalupload_keyboard(int $page, int $total_pages): array {
+function smart_search_fts($query) {
+    global $pdo;
+    $query = trim($query);
+    $terms = explode(' ', $query);
+    $fts_query = implode('* ', $terms) . '*';
+    
+    $stmt = $pdo->prepare("SELECT movie_name, message_id, channel_id, file_id, caption, quality, file_size, date FROM movies WHERE movies MATCH ? ORDER BY rank LIMIT 50");
+    $stmt->execute([$fts_query]);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function check_cooldown($user_id) {
+    global $user_cooldown;
+    $settings = init_user_settings($user_id);
+    $cooldown = $settings['search_cooldown'];
+    
+    if (isset($user_cooldown[$user_id]) && time() - $user_cooldown[$user_id] < $cooldown) {
+        $wait = $cooldown - (time() - $user_cooldown[$user_id]);
+        return $wait;
+    }
+    $user_cooldown[$user_id] = time();
+    return 0;
+}
+
+function build_progress_bar($current, $total, $size = 10) {
+    $filled = round(($current / $total) * $size);
+    $empty = $size - $filled;
+    return '▓' . str_repeat('▓', $filled - 1) . str_repeat('░', $empty);
+}
+
+function send_with_progress($chat_id, $text, $duration, $callback) {
+    $msg = sendMessage($chat_id, $text . "\n\n⏳ " . build_progress_bar(0, $duration) . " 0%");
+    if (!$msg || !$msg['ok']) return;
+    
+    $msg_id = $msg['result']['message_id'];
+    $start = time();
+    
+    while (time() - $start < $duration) {
+        $elapsed = time() - $start;
+        $percent = round(($elapsed / $duration) * 100);
+        $bar = build_progress_bar($elapsed, $duration);
+        editMessage($chat_id, $msg_id, $text . "\n\n⏳ " . $bar . " " . $percent . "%");
+        sleep(1);
+    }
+    
+    editMessage($chat_id, $msg_id, $text . "\n\n✅ Complete!");
+    sleep(1);
+    deleteMessage($chat_id, $msg_id);
+    $callback();
+}
+
+function build_search_keyboard($results, $page = 1, $total_pages = 1, $user_id = null) {
+    $settings = init_user_settings($user_id);
     $kb = ['inline_keyboard' => []];
+    $row = [];
+    $count = 0;
     
-    // Navigation buttons - better spacing
+    foreach ($results as $r) {
+        $name = strlen($r['movie_name']) > 30 ? substr($r['movie_name'], 0, 27) . '...' : $r['movie_name'];
+        $quality = $r['quality'] ? ' [' . $r['quality'] . ']' : '';
+        $row[] = ['text' => '🎬 ' . $name . $quality, 'callback_data' => 'movie_' . $r['message_id'] . '_' . $r['channel_id']];
+        $count++;
+        if ($count % 2 == 0) {
+            $kb['inline_keyboard'][] = $row;
+            $row = [];
+        }
+    }
+    if (!empty($row)) $kb['inline_keyboard'][] = $row;
+    
+    if ($settings['send_all_button']) {
+        $all_row = [];
+        $all_row[] = ['text' => '📦 SEND ALL (' . count($results) . ')', 'callback_data' => 'send_all_' . $page];
+        $kb['inline_keyboard'][] = $all_row;
+    }
+    
     $nav_row = [];
-    if ($page > 1) {
-        $nav_row[] = ['text' => '⬅️ Previous', 'callback_data' => 'tu_prev_' . ($page - 1)];
-    }
-    
-    // Page indicator as button (non-clickable)
-    $nav_row[] = ['text' => "📄 $page/$total_pages", 'callback_data' => 'current_page'];
-    
-    if ($page < $total_pages) {
-        $nav_row[] = ['text' => 'Next ➡️', 'callback_data' => 'tu_next_' . ($page + 1)];
-    }
-    
-    if (!empty($nav_row)) {
-        $kb['inline_keyboard'][] = $nav_row;
-    }
-    
-    // Action buttons - separate row
-    $action_row = [];
-    $action_row[] = ['text' => '🎬 Send This Page', 'callback_data' => 'tu_view_' . $page];
-    $action_row[] = ['text' => '🛑 Stop', 'callback_data' => 'tu_stop'];
-    
-    $kb['inline_keyboard'][] = $action_row;
-    
-    // Quick jump buttons for first/last pages
-    if ($total_pages > 5) {
-        $jump_row = [];
-        if ($page > 1) {
-            $jump_row[] = ['text' => '⏮️ First', 'callback_data' => 'tu_prev_1'];
-        }
-        if ($page < $total_pages) {
-            $jump_row[] = ['text' => 'Last ⏭️', 'callback_data' => 'tu_next_' . $total_pages];
-        }
-        if (!empty($jump_row)) {
-            $kb['inline_keyboard'][] = $jump_row;
-        }
-    }
+    if ($page > 1) $nav_row[] = ['text' => '⬅️ Prev', 'callback_data' => 'page_' . ($page - 1) . '_' . urlencode(json_encode($results))];
+    $nav_row[] = ['text' => "📄 $page/$total_pages", 'callback_data' => 'current'];
+    if ($page < $total_pages) $nav_row[] = ['text' => 'Next ➡️', 'callback_data' => 'page_' . ($page + 1) . '_' . urlencode(json_encode($results))];
+    $kb['inline_keyboard'][] = $nav_row;
     
     return $kb;
 }
 
-// ==============================
-// /totalupload controller - IMPROVED
-// ==============================
-function totalupload_controller($chat_id, $page = 1) {
-    $all = get_all_movies_list();
-    if (empty($all)) {
-        sendMessage($chat_id, "📭 Koi movies nahi mili! Pehle kuch movies add karo.");
-        return;
+function send_movie_with_attribution($chat_id, $message_id, $channel_id, $user_id, $username = 'User') {
+    $caption = "🎬 **REQUESTED BY** : @" . $username . "\n\n📢 Join: @EntertainmentTadka786\n💬 Request: @EntertainmentTadka7860";
+    
+    $settings = init_user_settings($user_id);
+    if ($settings['spoiler_mode']) {
+        $caption = "⚠️ **SPOILER ALERT** ⚠️\n\n" . $caption;
     }
     
-    $pg = paginate_movies($all, (int)$page);
+    $result = copyMessage($chat_id, $channel_id, $message_id, $caption, AUTO_DELETE_FILES);
     
-    // Pehle current page ki movies forward karo
-    forward_page_movies($chat_id, $pg['slice']);
+    $msg = sendMessage($chat_id, "⚠️ File Delete in " . AUTO_DELETE_FILES . "s\n\n" . build_progress_bar(0, AUTO_DELETE_FILES) . " 0%", null, 'HTML', AUTO_DELETE_FILES);
     
-    // Better formatted message
-    $title = "🎬 <b>Total Uploads</b>\n\n";
-    $title .= "📊 <b>Statistics:</b>\n";
-    $title .= "• Total Movies: <b>{$pg['total']}</b>\n";
-    $title .= "• Current Page: <b>{$pg['page']}/{$pg['total_pages']}</b>\n";
-    $title .= "• Showing: <b>" . count($pg['slice']) . " movies</b>\n\n";
-    
-    // Current page ki movies list show karo
-    $title .= "📋 <b>Current Page Movies:</b>\n";
-    $i = 1;
-    foreach ($pg['slice'] as $movie) {
-        $movie_name = htmlspecialchars($movie['movie_name'] ?? 'Unknown');
-        $title .= "$i. {$movie_name}\n";
-        $i++;
-    }
-    
-    $title .= "\n📍 Use buttons to navigate or resend current page";
-    
-    $kb = build_totalupload_keyboard($pg['page'], $pg['total_pages']);
-    sendMessage($chat_id, $title, $kb, 'HTML');
+    return $result;
 }
 
-// ==============================
-// Append movie
-// ==============================
-function append_movie($movie_name, $message_id_raw, $date = null, $video_path = '') {
-    if (empty(trim($movie_name))) return;
-    if ($date === null) $date = date('d-m-Y');
-    $entry = [$movie_name, $message_id_raw, $date, $video_path];
-    $handle = fopen(CSV_FILE, "a");
-    fputcsv($handle, $entry);
-    fclose($handle);
-
-    global $movie_messages, $movie_cache, $waiting_users;
-    $movie = strtolower(trim($movie_name));
-    $item = [
-        'movie_name' => $movie_name,
-        'message_id_raw' => $message_id_raw,
-        'date' => $date,
-        'video_path' => $video_path,
-        'message_id' => is_numeric($message_id_raw) ? intval($message_id_raw) : null
-    ];
-    if (!isset($movie_messages[$movie])) $movie_messages[$movie] = [];
-    $movie_messages[$movie][] = $item;
-    $movie_cache = [];
-
-    foreach ($waiting_users as $query => $users) {
-        if (strpos($movie, $query) !== false) {
-            foreach ($users as $user_data) {
-                list($user_chat_id, $user_id) = $user_data;
-                deliver_item_to_chat($user_chat_id, $item);
-                sendMessage($user_chat_id, "✅ '$query' ab channel me add ho gaya!");
-            }
-            unset($waiting_users[$query]);
-        }
-    }
-
-    update_stats('total_movies', 1);
-}
-
-// ==============================
-// Search & language & points
-// ==============================
-function smart_search($query) {
-    global $movie_messages;
-    $query_lower = strtolower(trim($query));
-    $results = array();
-    foreach ($movie_messages as $movie => $entries) {
-        $score = 0;
-        if ($movie == $query_lower) $score = 100;
-        elseif (strpos($movie, $query_lower) !== false) $score = 80 - (strlen($movie) - strlen($query_lower));
-        else {
-            similar_text($movie, $query_lower, $similarity);
-            if ($similarity > 60) $score = $similarity;
-        }
-        if ($score > 0) $results[$movie] = ['score'=>$score,'count'=>count($entries)];
-    }
-    uasort($results, function($a,$b){return $b['score'] - $a['score'];});
-    return array_slice($results,0,10);
-}
-
-function detect_language($text) {
-    $hindi_keywords = ['फिल्म','मूवी','डाउनलोड','हिंदी'];
-    $english_keywords = ['movie','download','watch','print'];
-    $h=0;$e=0;
-    foreach ($hindi_keywords as $k) if (strpos($text,$k)!==false) $h++;
-    foreach ($english_keywords as $k) if (stripos($text,$k)!==false) $e++;
-    return $h>$e ? 'hindi' : 'english';
-}
-
-function send_multilingual_response($chat_id, $message_type, $language) {
-    $responses = [
-        'hindi'=>[
-            'welcome' => "🎬 Boss, kis movie ki talash hai?",
-            'found' => "✅ Mil gayi! Movie forward ho rahi hai...",
-            'not_found' => "😔 Yeh movie abhi available nahi hai!\n\n📝 Aap ise request kar sakte hain: @EntertainmentTadka0786\n\n🔔 Jab bhi yeh add hogi, main automatically bhej dunga!",
-            'searching' => "🔍 Dhoondh raha hoon... Zara wait karo"
-        ],
-        'english'=>[
-            'welcome' => "🎬 Boss, which movie are you looking for?",
-            'found' => "✅ Found it! Forwarding the movie...",
-            'not_found' => "😔 This movie isn't available yet!\n\n📝 You can request it here: @EntertainmentTadka0786\n\n🔔 I'll send it automatically once it's added!",
-            'searching' => "🔍 Searching... Please wait"
-        ]
-    ];
-    sendMessage($chat_id, $responses[$language][$message_type]);
-}
-
-function update_user_points($user_id, $action) {
-    $points_map = ['search'=>1,'found_movie'=>5,'daily_login'=>10];
-    $users_data = json_decode(file_get_contents(USERS_FILE), true);
-    if (!isset($users_data['users'][$user_id]['points'])) $users_data['users'][$user_id]['points'] = 0;
-    $users_data['users'][$user_id]['points'] += ($points_map[$action] ?? 0);
-    $users_data['users'][$user_id]['last_activity'] = date('Y-m-d H:i:s');
-    file_put_contents(USERS_FILE, json_encode($users_data, JSON_PRETTY_PRINT));
-}
-
-function advanced_search($chat_id, $query, $user_id = null) {
-    global $movie_messages, $waiting_users;
-    $q = strtolower(trim($query));
+function settings_panel($user_id) {
+    $settings = init_user_settings($user_id);
+    $kb = ['inline_keyboard' => [
+        [['text' => '🔎 Search Settings', 'callback_data' => 'settings_search']],
+        [['text' => '📥 Download Settings', 'callback_data' => 'settings_download']],
+        [['text' => '🎬 Layout Settings', 'callback_data' => 'settings_layout']],
+        [['text' => '⚙️ Bot Preferences', 'callback_data' => 'settings_preferences']],
+        [['text' => '🔄 Reset to Default', 'callback_data' => 'settings_reset']],
+        [['text' => '◀️ Back', 'callback_data' => 'back_main']]
+    ]];
     
-    // 1. Minimum length check
-    if (strlen($q) < 2) {
-        sendMessage($chat_id, "❌ Please enter at least 2 characters for search");
-        return;
-    }
+    $text = "⚙️ **Settings Panel**\n\n";
+    $text .= "Current Settings:\n";
+    $text .= "• Auto Scan: " . ($settings['auto_scan'] ? '✅ ON' : '❌ OFF') . "\n";
+    $text .= "• Spoiler Mode: " . ($settings['spoiler_mode'] ? '✅ ON' : '❌ OFF') . "\n";
+    $text .= "• Top Results: {$settings['top_results']}\n";
+    $text .= "• Priority: {$settings['priority_sorting']}\n";
+    $text .= "• Layout: {$settings['result_layout']}\n";
+    $text .= "• Send All: " . ($settings['send_all_button'] ? '✅ ON' : '❌ OFF') . "\n";
     
-    // 2. STRONGER INVALID KEYWORDS FILTER
-    $invalid_keywords = [
-        // Technical words
-        'vlc', 'audio', 'track', 'change', 'open', 'kar', 'me', 'hai',
-        'how', 'what', 'problem', 'issue', 'help', 'solution', 'fix',
-        'error', 'not working', 'download', 'play', 'video', 'sound',
-        'subtitle', 'quality', 'hd', 'full', 'part', 'scene',
-        
-        // Common group chat words
-        'hi', 'hello', 'hey', 'good', 'morning', 'night', 'bye',
-        'thanks', 'thank', 'ok', 'okay', 'yes', 'no', 'maybe',
-        'who', 'when', 'where', 'why', 'how', 'can', 'should',
-        
-        // Hindi common words
-        'kaise', 'kya', 'kahan', 'kab', 'kyun', 'kon', 'kisne',
-        'hai', 'hain', 'ho', 'raha', 'raha', 'rah', 'tha', 'thi',
-        'mere', 'apne', 'tumhare', 'hamare', 'sab', 'log', 'group'
-    ];
+    return ['text' => $text, 'keyboard' => $kb];
+}
+
+function admin_panel($chat_id) {
+    if ($chat_id != ADMIN_ID) return;
     
-    // 3. SMART WORD ANALYSIS
-    $query_words = explode(' ', $q);
-    $total_words = count($query_words);
+    $stats = json_decode(file_get_contents(STATS_FILE), true);
+    $pdo = new PDO("sqlite:" . DB_FILE);
+    $total = $pdo->query("SELECT COUNT(*) FROM movie_metadata")->fetchColumn();
+    $users = json_decode(file_get_contents(USERS_FILE), true);
     
-    $invalid_count = 0;
-    foreach ($query_words as $word) {
-        if (in_array($word, $invalid_keywords)) {
-            $invalid_count++;
+    $kb = ['inline_keyboard' => [
+        [['text' => '📊 System Stats', 'callback_data' => 'admin_stats']],
+        [['text' => '🔄 Auto Scan', 'callback_data' => 'admin_scan_toggle']],
+        [['text' => '📥 Manual Scan', 'callback_data' => 'admin_scan_now']],
+        [['text' => '👥 Users List', 'callback_data' => 'admin_users']],
+        [['text' => '🗑️ Cleanup', 'callback_data' => 'admin_cleanup']],
+        [['text' => '📦 Backup', 'callback_data' => 'admin_backup']]
+    ]];
+    
+    $text = "👑 **Admin Panel**\n\n";
+    $text .= "• Total Movies: $total\n";
+    $text .= "• Total Users: " . count($users['users']) . "\n";
+    $text .= "• Auto Scan: " . ($stats['auto_scan'] ? '✅ ON' : '❌ OFF') . "\n";
+    $text .= "• Last Scan: " . ($stats['last_scan'] ?? 'Never') . "\n";
+    
+    sendMessage($chat_id, $text, $kb, 'HTML');
+}
+
+function backup_all() {
+    $backup_dir = BACKUP_DIR . date('Y-m-d_H-i-s') . '/';
+    mkdir($backup_dir, 0777, true);
+    
+    copy(DB_FILE, $backup_dir . 'movies.db');
+    copy(USERS_FILE, $backup_dir . 'users.json');
+    copy(STATS_FILE, $backup_dir . 'stats.json');
+    copy(SETTINGS_FILE, $backup_dir . 'settings.json');
+    
+    $files = glob(BACKUP_DIR . '*', GLOB_ONLYDIR);
+    if (count($files) > 7) {
+        usort($files, function($a, $b) { return filemtime($a) - filemtime($b); });
+        $to_delete = array_slice($files, 0, count($files) - 7);
+        foreach ($to_delete as $dir) {
+            array_map('unlink', glob("$dir/*"));
+            rmdir($dir);
         }
     }
     
-    // 4. STRICTER THRESHOLD - 50% se zyada invalid words ho toh block
-    if ($invalid_count > 0 && ($invalid_count / $total_words) > 0.5) {
-        $help_msg = "🎬 Please enter a movie name!\n\n";
-        $help_msg .= "🔍 Examples of valid movie names:\n";
-        $help_msg .= "• kgf\n• pushpa\n• avengers\n• hindi movie\n• spider-man\n\n";
-        $help_msg .= "❌ Technical queries like 'vlc', 'audio track', etc. are not movie names.\n\n";
-        $help_msg .= "📢 Join: @EntertainmentTadka786\n";
-        $help_msg .= "💬 Help: @EntertainmentTadka0786";
-        sendMessage($chat_id, $help_msg, null, 'HTML');
-        return;
-    }
-    
-    // 5. MOVIE NAME PATTERN VALIDATION
-    $movie_pattern = '/^[a-zA-Z0-9\s\-\.\,\&\+\(\)\:\'\"]+$/';
-    if (!preg_match($movie_pattern, $query)) {
-        sendMessage($chat_id, "❌ Invalid movie name format. Only letters, numbers, and basic punctuation allowed.");
-        return;
-    }
-    
-    $found = smart_search($q);
-    if (!empty($found)) {
-        $msg = "🔍 Found " . count($found) . " movies for '$query':\n\n";
-        $i=1;
-        foreach ($found as $movie=>$data) {
-            $msg .= "$i. $movie (" . $data['count'] . " entries)\n";
-            $i++; if ($i>15) break;
-        }
-        sendMessage($chat_id, $msg);
-        $keyboard = ['inline_keyboard'=>[]];
-        foreach (array_slice(array_keys($found),0,5) as $movie) {
-            $keyboard['inline_keyboard'][] = [[ 'text'=>"🎬 ".ucwords($movie), 'callback_data'=>$movie ]];
-        }
-        sendMessage($chat_id, "🚀 Top matches:", $keyboard);
-        if ($user_id) update_user_points($user_id, 'found_movie');
-    } else {
-        $lang = detect_language($query);
-        send_multilingual_response($chat_id, 'not_found', $lang);
-        if (!isset($waiting_users[$q])) $waiting_users[$q] = [];
-        $waiting_users[$q][] = [$chat_id, $user_id ?? $chat_id];
-    }
-    update_stats('total_searches', 1);
-    if ($user_id) update_user_points($user_id, 'search');
+    return $backup_dir;
 }
 
-// ==============================
-// Admin stats
-// ==============================
-function admin_stats($chat_id) {
-    $stats = get_stats();
-    $users_data = json_decode(file_get_contents(USERS_FILE), true);
-    $total_users = count($users_data['users'] ?? []);
-    $msg = "📊 Bot Statistics\n\n";
-    $msg .= "🎬 Total Movies: " . ($stats['total_movies'] ?? 0) . "\n";
-    $msg .= "👥 Total Users: " . $total_users . "\n";
-    $msg .= "🔍 Total Searches: " . ($stats['total_searches'] ?? 0) . "\n";
-    $msg .= "🕒 Last Updated: " . ($stats['last_updated'] ?? 'N/A') . "\n\n";
-    $csv_data = load_and_clean_csv();
-    $recent = array_slice($csv_data, -5);
-    $msg .= "📈 Recent Uploads:\n";
-    foreach ($recent as $r) $msg .= "• " . $r['movie_name'] . " (" . $r['date'] . ")\n";
-    sendMessage($chat_id, $msg, null, 'HTML');
+function cleanup_temp() {
+    global $delete_queue;
+    $delete_queue = [];
+    $files = glob(BACKUP_DIR . 'temp_*');
+    foreach ($files as $f) unlink($f);
+    return count($files);
 }
 
-// ==============================
-// Show CSV Data
-// ==============================
-function show_csv_data($chat_id, $show_all = false) {
-    if (!file_exists(CSV_FILE)) {
-        sendMessage($chat_id, "❌ CSV file not found.");
-        return;
-    }
-    
-    $handle = fopen(CSV_FILE, "r");
-    if ($handle === FALSE) {
-        sendMessage($chat_id, "❌ Error opening CSV file.");
-        return;
-    }
-    
-    fgetcsv($handle);
-    
-    $movies = [];
-    while (($row = fgetcsv($handle)) !== FALSE) {
-        if (count($row) >= 3) {
-            $movies[] = $row;
-        }
-    }
-    fclose($handle);
-    
-    if (empty($movies)) {
-        sendMessage($chat_id, "📊 CSV file is empty.");
-        return;
-    }
-    
-    $movies = array_reverse($movies);
-    
-    $limit = $show_all ? count($movies) : 10;
-    $movies = array_slice($movies, 0, $limit);
-    
-    $message = "📊 CSV Movie Database\n\n";
-    $message .= "📁 Total Movies: " . count($movies) . "\n";
-    if (!$show_all) {
-        $message .= "🔍 Showing latest 10 entries\n";
-        $message .= "📋 Use '/checkcsv all' for full list\n\n";
-    } else {
-        $message .= "📋 Full database listing\n\n";
-    }
-    
-    $i = 1;
-    foreach ($movies as $movie) {
-        $movie_name = $movie[0] ?? 'N/A';
-        $message_id = $movie[1] ?? 'N/A';
-        $date = $movie[2] ?? 'N/A';
-        
-        $message .= "$i. 🎬 " . htmlspecialchars($movie_name) . "\n";
-        $message .= "   📝 ID: $message_id\n";
-        $message .= "   📅 Date: $date\n\n";
-        
-        $i++;
-        
-        if (strlen($message) > 3000) {
-            sendMessage($chat_id, $message, null, 'HTML');
-            $message = "📊 Continuing...\n\n";
-        }
-    }
-    
-    $message .= "💾 File: " . CSV_FILE . "\n";
-    $message .= "⏰ Last Updated: " . date('Y-m-d H:i:s', filemtime(CSV_FILE));
-    
-    sendMessage($chat_id, $message, null, 'HTML');
-}
-
-// ==============================
-// Backups & daily digest
-// ==============================
-function auto_backup() {
-    $backup_files = [CSV_FILE, USERS_FILE, STATS_FILE];
-    $backup_dir = BACKUP_DIR . date('Y-m-d');
-    if (!file_exists($backup_dir)) mkdir($backup_dir, 0777, true);
-    foreach ($backup_files as $f) if (file_exists($f)) copy($f, $backup_dir . '/' . basename($f) . '.bak');
-    $old = glob(BACKUP_DIR . '*', GLOB_ONLYDIR);
-    if (count($old) > 7) {
-        usort($old, function($a,$b){return filemtime($a)-filemtime($b);});
-        foreach (array_slice($old, 0, count($old)-7) as $d) {
-            $files = glob($d . '/*'); foreach ($files as $ff) @unlink($ff); @rmdir($d);
-        }
-    }
-}
-
-function send_daily_digest() {
-    $yesterday = date('d-m-Y', strtotime('-1 day'));
-    $y_movies = [];
-    $h = fopen(CSV_FILE, "r");
-    if ($h !== FALSE) {
-        fgetcsv($h);
-        while (($r = fgetcsv($h)) !== FALSE) {
-            if (count($r)>=3 && $r[2] == $yesterday) $y_movies[] = $r[0];
-        }
-        fclose($h);
-    }
-    if (!empty($y_movies)) {
-        $users_data = json_decode(file_get_contents(USERS_FILE), true);
-        foreach ($users_data['users'] as $uid => $ud) {
-            $msg = "📅 Daily Movie Digest\n\n";
-            $msg .= "📢 Join our channel: @EntertainmentTadka786\n\n";
-            $msg .= "🎬 Yesterday's Uploads (" . $yesterday . "):\n";
-            foreach (array_slice($y_movies,0,10) as $m) $msg .= "• " . $m . "\n";
-            if (count($y_movies)>10) $msg .= "• ... and " . (count($y_movies)-10) . " more\n";
-            $msg .= "\n🔥 Total: " . count($y_movies) . " movies";
-            sendMessage($uid, $msg, null, 'HTML');
-        }
-    }
-}
-
-// ==============================
-// Other commands
-// ==============================
-function check_date($chat_id) {
-    if (!file_exists(CSV_FILE)) { sendMessage($chat_id, "⚠️ Abhi tak koi data save nahi hua."); return; }
-    $date_counts = [];
-    $h=fopen(CSV_FILE,'r'); if ($h!==FALSE) {
-        fgetcsv($h);
-        while (($r=fgetcsv($h))!==FALSE) if (count($r)>=3) { $d=$r[2]; if(!isset($date_counts[$d])) $date_counts[$d]=0; $date_counts[$d]++; }
-        fclose($h);
-    }
-    krsort($date_counts);
-    $msg = "📅 Movies Upload Record\n\n";
-    $total_days=0; $total_movies=0;
-    foreach ($date_counts as $date=>$count) { $msg .= "➡️ $date: $count movies\n"; $total_days++; $total_movies += $count; }
-    $msg .= "\n📊 Summary:\n";
-    $msg .= "• Total Days: $total_days\n• Total Movies: $total_movies\n• Average per day: " . round($total_movies / max(1,$total_days),2);
-    sendMessage($chat_id,$msg,null,'HTML');
-}
-
-function total_uploads($chat_id, $page = 1) {
-    totalupload_controller($chat_id, $page);
-}
-
-function test_csv($chat_id) {
-    if (!file_exists(CSV_FILE)) { sendMessage($chat_id,"⚠️ CSV file not found."); return; }
-    $h = fopen(CSV_FILE,'r');
-    if ($h!==FALSE) {
-        fgetcsv($h);
-        $i=1; $msg="";
-        while (($r=fgetcsv($h))!==FALSE) {
-            if (count($r)>=3) {
-                $line = "$i. {$r[0]} | ID/Ref: {$r[1]} | Date: {$r[2]}\n";
-                if (strlen($msg) + strlen($line) > 4000) { sendMessage($chat_id,$msg); $msg=""; }
-                $msg .= $line; $i++;
-            }
-        }
-        fclose($h);
-        if (!empty($msg)) sendMessage($chat_id,$msg);
-    }
-}
-
-// ==============================
-// Group Message Filter
-// ==============================
-function is_valid_movie_query($text) {
-    $text = strtolower(trim($text));
-    
-    // Skip commands
-    if (strpos($text, '/') === 0) {
-        return true; // Commands allow karo
-    }
-    
-    // Skip very short messages
-    if (strlen($text) < 3) {
-        return false;
-    }
-    
-    // Common group chat phrases block karo
-    $invalid_phrases = [
-        'good morning', 'good night', 'hello', 'hi ', 'hey ', 'thank you', 'thanks',
-        'welcome', 'bye', 'see you', 'ok ', 'okay', 'yes', 'no', 'maybe',
-        'how are you', 'whats up', 'anyone', 'someone', 'everyone',
-        'problem', 'issue', 'help', 'question', 'doubt', 'query'
-    ];
-    
-    foreach ($invalid_phrases as $phrase) {
-        if (strpos($text, $phrase) !== false) {
-            return false;
-        }
-    }
-    
-    // Movie-like patterns allow karo
-    $movie_patterns = [
-        'movie', 'film', 'video', 'download', 'watch', 'hd', 'full', 'part',
-        'series', 'episode', 'season', 'bollywood', 'hollywood'
-    ];
-    
-    foreach ($movie_patterns as $pattern) {
-        if (strpos($text, $pattern) !== false) {
-            return true;
-        }
-    }
-    
-    // Agar koi specific movie jaisa lagta hai (3+ characters, spaces, numbers allowed)
-    if (preg_match('/^[a-zA-Z0-9\s\-\.\,]{3,}$/', $text)) {
-        return true;
-    }
-    
-    return false;
-}
-
-// ==============================
-// Main update processing (webhook)
-// ==============================
 $update = json_decode(file_get_contents('php://input'), true);
 if ($update) {
-    get_cached_movies();
-
-    // Channel post handling
+    process_delete_queue();
+    
     if (isset($update['channel_post'])) {
-        $message = $update['channel_post'];
-        $message_id = $message['message_id'];
-        $chat_id = $message['chat']['id'];
-
-        if ($chat_id == CHANNEL_ID) {
-            $text = '';
-
-            if (isset($message['caption'])) {
-                $text = $message['caption'];
-            }
-            elseif (isset($message['text'])) {
-                $text = $message['text'];
-            }
-            elseif (isset($message['document'])) {
-                $text = $message['document']['file_name'];
-            }
-            else {
-                $text = 'Uploaded Media - ' . date('d-m-Y H:i');
-            }
-
-            if (!empty(trim($text))) {
-                append_movie($text, $message_id, date('d-m-Y'), '');
+        $msg = $update['channel_post'];
+        $chat_id = $msg['chat']['id'];
+        $msg_id = $msg['message_id'];
+        
+        foreach ($channel_list as $ch) {
+            if ($chat_id == $ch['id']) {
+                $caption = '';
+                $file_id = '';
+                $file_size = 0;
+                
+                if (isset($msg['video'])) {
+                    $caption = $msg['caption'] ?? $msg['video']['file_name'] ?? 'Video';
+                    $file_id = $msg['video']['file_id'];
+                    $file_size = $msg['video']['file_size'] ?? 0;
+                } elseif (isset($msg['document'])) {
+                    $caption = $msg['caption'] ?? $msg['document']['file_name'] ?? 'Document';
+                    $file_id = $msg['document']['file_id'];
+                    $file_size = $msg['document']['file_size'] ?? 0;
+                } elseif (isset($msg['text'])) {
+                    $caption = $msg['text'];
+                } else continue;
+                
+                $quality = 'Unknown';
+                if (stripos($caption, '1080p') !== false) $quality = '1080p';
+                elseif (stripos($caption, '720p') !== false) $quality = '720p';
+                elseif (stripos($caption, '480p') !== false) $quality = '480p';
+                
+                $stmt = $pdo->prepare("INSERT INTO movie_metadata (movie_name, message_id, channel_id, file_id, caption, date, file_size, quality) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+                $stmt->execute([$caption, $msg_id, $chat_id, $file_id, $caption, date('d-m-Y'), $file_size, $quality]);
+                
+                $stmt = $pdo->prepare("INSERT INTO movies (movie_name, message_id, channel_id, file_id, caption, date, file_size, quality, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                $search_content = $caption . ' ' . $quality;
+                $stmt->execute([$caption, $msg_id, $chat_id, $file_id, $caption, date('d-m-Y'), $file_size, $quality, $search_content]);
+                
+                $stats = json_decode(file_get_contents(STATS_FILE), true);
+                $stats['total_movies']++;
+                file_put_contents(STATS_FILE, json_encode($stats, JSON_PRETTY_PRINT));
+                break;
             }
         }
     }
-
+    
     if (isset($update['message'])) {
-        $message = $update['message'];
-        $chat_id = $message['chat']['id'];
-        $user_id = $message['from']['id'];
-        $text = isset($message['text']) ? $message['text'] : '';
-        $chat_type = $message['chat']['type'] ?? 'private';
-
-        // GROUP MESSAGE FILTERING
-        if ($chat_type !== 'private') {
-            // Group mein sirf valid movie queries allow karo
-            if (strpos($text, '/') === 0) {
-                // Commands allow karo
+        $msg = $update['message'];
+        $chat_id = $msg['chat']['id'];
+        $user_id = $msg['from']['id'];
+        $text = isset($msg['text']) ? trim($msg['text']) : '';
+        $username = $msg['from']['username'] ?? 'User';
+        
+        $users = json_decode(file_get_contents(USERS_FILE), true);
+        if (!isset($users['users'][$user_id])) {
+            $users['users'][$user_id] = [
+                'first_name' => $msg['from']['first_name'] ?? '',
+                'username' => $username,
+                'joined' => date('Y-m-d H:i:s'),
+                'last_active' => date('Y-m-d H:i:s'),
+                'searches' => 0,
+                'requests' => 0
+            ];
+            $users['total_requests']++;
+            file_put_contents(USERS_FILE, json_encode($users, JSON_PRETTY_PRINT));
+            
+            $stats = json_decode(file_get_contents(STATS_FILE), true);
+            $stats['total_users']++;
+            file_put_contents(STATS_FILE, json_encode($stats, JSON_PRETTY_PRINT));
+        }
+        $users['users'][$user_id]['last_active'] = date('Y-m-d H:i:s');
+        file_put_contents(USERS_FILE, json_encode($users, JSON_PRETTY_PRINT));
+        
+        init_user_settings($user_id);
+        
+        if (strpos($text, '/') === 0) {
+            $parts = explode(' ', $text);
+            $cmd = strtolower($parts[0]);
+            
+            if ($cmd == '/start') {
+                $welcome = "🎬 **Welcome to Entertainment Tadka Bot!**\n\n";
+                $welcome .= "🔍 Simply type any movie name to search\n";
+                $welcome .= "📢 Channel: @EntertainmentTadka786\n";
+                $welcome .= "💬 Request: @EntertainmentTadka7860\n\n";
+                $welcome .= "⚙️ Use /settings to customize\n";
+                $welcome .= "👑 Admin: /admin";
+                sendMessage($chat_id, $welcome, null, 'HTML', AUTO_DELETE_TEXT);
+            }
+            elseif ($cmd == '/settings') {
+                $panel = settings_panel($user_id);
+                sendMessage($chat_id, $panel['text'], $panel['keyboard'], 'HTML');
+            }
+            elseif ($cmd == '/admin' && $user_id == ADMIN_ID) {
+                admin_panel($chat_id);
+            }
+            elseif ($cmd == '/scan' && $user_id == ADMIN_ID) {
+                sendMessage($chat_id, "🔄 Scanning all channels...");
+                foreach ($channel_list as $ch) {
+                    scan_channel_old_posts($ch['id'], 50);
+                }
+                sendMessage($chat_id, "✅ Scan complete!");
+            }
+            elseif ($cmd == '/stats' && $user_id == ADMIN_ID) {
+                $stats = json_decode(file_get_contents(STATS_FILE), true);
+                $pdo = new PDO("sqlite:" . DB_FILE);
+                $total = $pdo->query("SELECT COUNT(*) FROM movie_metadata")->fetchColumn();
+                $users = json_decode(file_get_contents(USERS_FILE), true);
+                $text = "📊 **Bot Statistics**\n\n";
+                $text .= "• Movies: $total\n";
+                $text .= "• Users: " . count($users['users']) . "\n";
+                $text .= "• Searches: {$stats['total_searches']}\n";
+                $text .= "• Requests: {$stats['total_requests']}\n";
+                $text .= "• Auto Scan: " . ($stats['auto_scan'] ? 'ON' : 'OFF') . "\n";
+                $text .= "• Last Scan: {$stats['last_scan']}\n";
+                sendMessage($chat_id, $text, null, 'HTML');
+            }
+            elseif ($cmd == '/help') {
+                $help = "📋 **Available Commands**\n\n";
+                $help .= "/start - Welcome\n";
+                $help .= "/settings - Customize bot\n";
+                $help .= "/help - This message\n";
+                $help .= "/admin - Admin panel (admin only)\n\n";
+                $help .= "Just type any movie name to search!";
+                sendMessage($chat_id, $help, null, 'HTML', AUTO_DELETE_TEXT);
+            }
+        } elseif (!empty($text)) {
+            $cooldown = check_cooldown($user_id);
+            if ($cooldown > 0) {
+                sendMessage($chat_id, "⏳ Please wait $cooldown seconds before next search", null, 'HTML', AUTO_DELETE_TEXT);
             } else {
-                // Random group messages check karo
-                if (!is_valid_movie_query($text)) {
-                    // Invalid message hai, ignore karo
-                    return;
+                $search_msg = sendMessage($chat_id, "🔍 Searching for: $text...", null, 'HTML', AUTO_DELETE_RESULTS);
+                
+                $results = smart_search_fts($text);
+                
+                if (empty($results)) {
+                    editMessage($chat_id, $search_msg['result']['message_id'], "❌ No movies found for: $text\n\n📝 Request at @EntertainmentTadka7860");
+                    
+                    $users = json_decode(file_get_contents(USERS_FILE), true);
+                    $users['users'][$user_id]['requests']++;
+                    file_put_contents(USERS_FILE, json_encode($users, JSON_PRETTY_PRINT));
+                    
+                    $stats = json_decode(file_get_contents(STATS_FILE), true);
+                    $stats['total_requests']++;
+                    file_put_contents(STATS_FILE, json_encode($stats, JSON_PRETTY_PRINT));
+                } else {
+                    $settings = init_user_settings($user_id);
+                    $top = array_slice($results, 0, $settings['top_results']);
+                    
+                    if ($settings['priority_sorting'] == 'size') {
+                        usort($top, function($a, $b) { return $b['file_size'] - $a['file_size']; });
+                    } elseif ($settings['priority_sorting'] == 'quality') {
+                        usort($top, function($a, $b) { 
+                            $q = ['1080p' => 3, '720p' => 2, '480p' => 1, 'Unknown' => 0];
+                            return ($q[$b['quality']] ?? 0) - ($q[$a['quality']] ?? 0);
+                        });
+                    }
+                    
+                    $total_pages = ceil(count($top) / 10);
+                    $page_results = array_slice($top, 0, 10);
+                    
+                    $result_text = "✅ Found " . count($results) . " results for: $text\n\n";
+                    foreach ($page_results as $i => $r) {
+                        $size = $r['file_size'] ? round($r['file_size'] / 1024 / 1024, 1) . 'MB' : 'Unknown';
+                        $result_text .= ($i+1) . ". {$r['movie_name']}\n   📊 {$r['quality']} | {$size}\n";
+                    }
+                    
+                    $kb = build_search_keyboard($page_results, 1, $total_pages, $user_id);
+                    editMessage($chat_id, $search_msg['result']['message_id'], $result_text, $kb);
+                    
+                    $stats = json_decode(file_get_contents(STATS_FILE), true);
+                    $stats['total_searches']++;
+                    file_put_contents(STATS_FILE, json_encode($stats, JSON_PRETTY_PRINT));
+                    
+                    $users = json_decode(file_get_contents(USERS_FILE), true);
+                    $users['users'][$user_id]['searches']++;
+                    file_put_contents(USERS_FILE, json_encode($users, JSON_PRETTY_PRINT));
                 }
             }
         }
-
-        $users_data = json_decode(file_get_contents(USERS_FILE), true);
-        if (!isset($users_data['users'][$user_id])) {
-            $users_data['users'][$user_id] = [
-                'first_name' => $message['from']['first_name'] ?? '',
-                'last_name' => $message['from']['last_name'] ?? '',
-                'username' => $message['from']['username'] ?? '',
-                'joined' => date('Y-m-d H:i:s'),
-                'last_active' => date('Y-m-d H:i:s'),
-                'points' => 0
-            ];
-            $users_data['total_requests'] = ($users_data['total_requests'] ?? 0) + 1;
-            file_put_contents(USERS_FILE, json_encode($users_data, JSON_PRETTY_PRINT));
-            update_stats('total_users', 1);
-        }
-        $users_data['users'][$user_id]['last_active'] = date('Y-m-d H:i:s');
-        file_put_contents(USERS_FILE, json_encode($users_data, JSON_PRETTY_PRINT));
-
-        if (strpos($text, '/') === 0) {
-            $parts = explode(' ', $text);
-            $command = $parts[0];
-            if ($command == '/checkdate') check_date($chat_id);
-            elseif ($command == '/totalupload' || $command == '/totaluploads' || $command == '/TOTALUPLOAD') totalupload_controller($chat_id, 1);
-            elseif ($command == '/testcsv') test_csv($chat_id);
-            elseif ($command == '/checkcsv') {
-                $show_all = (isset($parts[1]) && strtolower($parts[1]) == 'all');
-                show_csv_data($chat_id, $show_all);
-            }
-            elseif ($command == '/start') {
-                $welcome = "🎬 Welcome to Entertainment Tadka!\n\n";
-                $welcome .= "📢 How to use this bot:\n";
-                $welcome .= "• Simply type any movie name\n";
-                $welcome .= "• Use English or Hindi\n";
-                $welcome .= "• Partial names also work\n\n";
-                $welcome .= "🔍 Examples:\n";
-                $welcome .= "• kgf\n• pushpa\n• avengers\n• hindi movie\n• spider-man\n\n";
-                $welcome .= "❌ Don't type:\n";
-                $welcome .= "• Technical questions\n";
-                $welcome .= "• Player instructions\n";
-                $welcome .= "• Non-movie queries\n\n";
-                $welcome .= "📢 Join: @EntertainmentTadka786\n";
-                $welcome .= "💬 Request/Help: @EntertainmentTadka0786";
-                sendMessage($chat_id, $welcome, null, 'HTML');
-                update_user_points($user_id, 'daily_login');
-            }
-            elseif ($command == '/stats' && $user_id == 1080317415) admin_stats($chat_id);
-            elseif ($command == '/help') {
-                $help = "🤖 Entertainment Tadka Bot\n\n📢 Join our channel: @EntertainmentTadka786\n\n📋 Available Commands:\n/start, /checkdate, /totalupload, /testcsv, /checkcsv, /help\n\n🔍 Simply type any movie name to search!";
-                sendMessage($chat_id, $help, null, 'HTML');
-            }
-        } else if (!empty(trim($text))) {
-            $lang = detect_language($text);
-            send_multilingual_response($chat_id, 'searching', $lang);
-            advanced_search($chat_id, $text, $user_id);
-        }
     }
-
+    
     if (isset($update['callback_query'])) {
         $query = $update['callback_query'];
-        $message = $query['message'];
-        $chat_id = $message['chat']['id'];
+        $user_id = $query['from']['id'];
+        $chat_id = $query['message']['chat']['id'];
+        $msg_id = $query['message']['message_id'];
         $data = $query['data'];
-
-        global $movie_messages;
-        $movie_lower = strtolower($data);
-        if (isset($movie_messages[$movie_lower])) {
-            $entries = $movie_messages[$movie_lower];
-            $cnt = 0;
-            foreach ($entries as $entry) {
-                deliver_item_to_chat($chat_id, $entry);
-                usleep(200000);
-                $cnt++;
+        
+        init_user_settings($user_id);
+        
+        if (strpos($data, 'movie_') === 0) {
+            $parts = explode('_', $data);
+            $message_id = $parts[1];
+            $channel_id = $parts[2];
+            $username = $query['from']['username'] ?? 'User';
+            
+            answerCallbackQuery($query['id'], "📥 Sending movie...");
+            send_movie_with_attribution($chat_id, $message_id, $channel_id, $user_id, $username);
+            
+            deleteMessage($chat_id, $msg_id);
+        }
+        elseif (strpos($data, 'send_all_') === 0) {
+            $page = explode('_', $data)[2];
+            $msg_text = $query['message']['text'];
+            preg_match('/for: (.*?)\n/', $msg_text, $matches);
+            $query_text = $matches[1] ?? '';
+            
+            $results = smart_search_fts($query_text);
+            $settings = init_user_settings($user_id);
+            $top = array_slice($results, 0, $settings['top_results']);
+            
+            answerCallbackQuery($query['id'], "📦 Sending all " . count($top) . " movies...");
+            
+            $progress_msg = sendMessage($chat_id, "⏳ Sending 0/" . count($top) . " movies...");
+            $i = 1;
+            foreach ($top as $r) {
+                send_movie_with_attribution($chat_id, $r['message_id'], $r['channel_id'], $user_id, $query['from']['username'] ?? 'User');
+                editMessage($chat_id, $progress_msg['result']['message_id'], "⏳ Sending $i/" . count($top) . " movies...");
+                $i++;
+                usleep(300000);
             }
-            sendMessage($chat_id, "✅ '$data' ke $cnt messages forward/send ho gaye!\n\n📢 Join our channel: @EntertainmentTadka786");
-            answerCallbackQuery($query['id'], "🎬 $cnt items sent!");
+            deleteMessage($chat_id, $progress_msg['result']['message_id']);
+            sendMessage($chat_id, "✅ Sent all " . count($top) . " movies!", null, 'HTML', AUTO_DELETE_TEXT);
+            deleteMessage($chat_id, $msg_id);
         }
-        elseif (strpos($data, 'tu_prev_') === 0) {
-            $page = (int)str_replace('tu_prev_','', $data);
-            totalupload_controller($chat_id, $page);
+        elseif (strpos($data, 'page_') === 0) {
+            $parts = explode('_', $data, 3);
+            $page = (int)$parts[1];
+            $results_json = urldecode($parts[2]);
+            $results = json_decode($results_json, true);
+            
+            $start = ($page - 1) * 10;
+            $page_results = array_slice($results, $start, 10);
+            $total_pages = ceil(count($results) / 10);
+            
+            $result_text = "✅ Found " . count($results) . " results\n\n";
+            foreach ($page_results as $i => $r) {
+                $size = $r['file_size'] ? round($r['file_size'] / 1024 / 1024, 1) . 'MB' : 'Unknown';
+                $result_text .= ($start + $i + 1) . ". {$r['movie_name']}\n   📊 {$r['quality']} | {$size}\n";
+            }
+            
+            $kb = build_search_keyboard($page_results, $page, $total_pages, $user_id);
+            editMessage($chat_id, $msg_id, $result_text, $kb);
             answerCallbackQuery($query['id'], "Page $page");
         }
-        elseif (strpos($data, 'tu_next_') === 0) {
-            $page = (int)str_replace('tu_next_','', $data);
-            totalupload_controller($chat_id, $page);
-            answerCallbackQuery($query['id'], "Page $page");
-        }
-        elseif (strpos($data, 'tu_view_') === 0) {
-            $page = (int)str_replace('tu_view_','', $data);
-            $all = get_all_movies_list();
-            $pg = paginate_movies($all, $page);
-            forward_page_movies($chat_id, $pg['slice']);
-            answerCallbackQuery($query['id'], "Re-sent current page movies");
-        }
-        elseif ($data === 'tu_stop') {
-            sendMessage($chat_id, "✅ Pagination stopped. Type /totalupload to start again.");
-            answerCallbackQuery($query['id'], "Stopped");
-        }
-        elseif ($data === 'current_page') {
+        elseif ($data == 'current') {
             answerCallbackQuery($query['id'], "You're on this page");
         }
-        elseif (strpos($data, 'uploads_page_') === 0) {
-            $page = intval(str_replace('uploads_page_', '', $data));
-            total_uploads($chat_id, $page);
-            answerCallbackQuery($query['id'], "Page $page loaded");
+        elseif (strpos($data, 'settings_') === 0) {
+            $setting = str_replace('settings_', '', $data);
+            $settings = init_user_settings($user_id);
+            $kb = ['inline_keyboard' => []];
+            $text = '';
+            
+            if ($setting == 'search') {
+                $text = "🔎 **Search Settings**\n\n";
+                $text .= "• Top Results: {$settings['top_results']}\n";
+                $text .= "• Cooldown: {$settings['search_cooldown']}s\n";
+                
+                $kb['inline_keyboard'] = [
+                    [['text' => 'Top Results 5', 'callback_data' => 'set_top_5'], ['text' => 'Top Results 10', 'callback_data' => 'set_top_10'], ['text' => 'Top Results 20', 'callback_data' => 'set_top_20']],
+                    [['text' => 'Cooldown 3s', 'callback_data' => 'set_cooldown_3'], ['text' => 'Cooldown 5s', 'callback_data' => 'set_cooldown_5'], ['text' => 'Cooldown 10s', 'callback_data' => 'set_cooldown_10']],
+                    [['text' => '◀️ Back', 'callback_data' => 'back_settings']]
+                ];
+            }
+            elseif ($setting == 'download') {
+                $text = "📥 **Download Settings**\n\n";
+                $text .= "• Priority: {$settings['priority_sorting']}\n";
+                $text .= "• Auto Delete: {$settings['auto_delete_files']}s\n";
+                
+                $kb['inline_keyboard'] = [
+                    [['text' => 'Sort by Size', 'callback_data' => 'set_priority_size'], ['text' => 'Sort by Quality', 'callback_data' => 'set_priority_quality']],
+                    [['text' => 'Delete 60s', 'callback_data' => 'set_delete_60'], ['text' => 'Delete 120s', 'callback_data' => 'set_delete_120'], ['text' => 'Delete 180s', 'callback_data' => 'set_delete_180']],
+                    [['text' => '◀️ Back', 'callback_data' => 'back_settings']]
+                ];
+            }
+            elseif ($setting == 'layout') {
+                $text = "🎬 **Layout Settings**\n\n";
+                $text .= "• Result Layout: {$settings['result_layout']}\n";
+                $text .= "• Send All Button: " . ($settings['send_all_button'] ? '✅' : '❌') . "\n";
+                
+                $kb['inline_keyboard'] = [
+                    [['text' => 'Buttons Layout', 'callback_data' => 'set_layout_buttons'], ['text' => 'Text Layout', 'callback_data' => 'set_layout_text']],
+                    [['text' => 'Send All ON', 'callback_data' => 'set_sendall_on'], ['text' => 'Send All OFF', 'callback_data' => 'set_sendall_off']],
+                    [['text' => '◀️ Back', 'callback_data' => 'back_settings']]
+                ];
+            }
+            elseif ($setting == 'preferences') {
+                $text = "⚙️ **Bot Preferences**\n\n";
+                $text .= "• Spoiler Mode: " . ($settings['spoiler_mode'] ? '✅' : '❌') . "\n";
+                
+                $kb['inline_keyboard'] = [
+                    [['text' => 'Spoiler ON', 'callback_data' => 'set_spoiler_on'], ['text' => 'Spoiler OFF', 'callback_data' => 'set_spoiler_off']],
+                    [['text' => '◀️ Back', 'callback_data' => 'back_settings']]
+                ];
+            }
+            elseif ($setting == 'reset') {
+                $default = json_decode(file_get_contents(SETTINGS_FILE), true);
+                $user_settings[$user_id] = $default;
+                $text = "🔄 Settings reset to default!";
+                $panel = settings_panel($user_id);
+                editMessage($chat_id, $msg_id, $panel['text'], $panel['keyboard']);
+                answerCallbackQuery($query['id'], "Reset complete!");
+                return;
+            }
+            
+            if ($text) {
+                editMessage($chat_id, $msg_id, $text, $kb);
+                answerCallbackQuery($query['id'], ucfirst($setting) . " settings");
+            }
         }
-        else {
-            sendMessage($chat_id, "❌ Movie not found: " . $data);
-            answerCallbackQuery($query['id'], "❌ Movie not available");
+        elseif (strpos($data, 'set_') === 0) {
+            $parts = explode('_', $data, 3);
+            $type = $parts[1];
+            $value = $parts[2] ?? '';
+            $settings = init_user_settings($user_id);
+            
+            if ($type == 'top') {
+                $settings['top_results'] = (int)$value;
+                answerCallbackQuery($query['id'], "Top results set to $value");
+            }
+            elseif ($type == 'cooldown') {
+                $settings['search_cooldown'] = (int)$value;
+                answerCallbackQuery($query['id'], "Cooldown set to {$value}s");
+            }
+            elseif ($type == 'priority') {
+                $settings['priority_sorting'] = $value;
+                answerCallbackQuery($query['id'], "Priority set to $value");
+            }
+            elseif ($type == 'delete') {
+                $settings['auto_delete_files'] = (int)$value;
+                answerCallbackQuery($query['id'], "Auto delete set to {$value}s");
+            }
+            elseif ($type == 'layout') {
+                $settings['result_layout'] = $value;
+                answerCallbackQuery($query['id'], "Layout set to $value");
+            }
+            elseif ($type == 'sendall') {
+                $settings['send_all_button'] = ($value == 'on');
+                answerCallbackQuery($query['id'], "Send All " . ($value == 'on' ? 'ON' : 'OFF'));
+            }
+            elseif ($type == 'spoiler') {
+                $settings['spoiler_mode'] = ($value == 'on');
+                answerCallbackQuery($query['id'], "Spoiler Mode " . ($value == 'on' ? 'ON' : 'OFF'));
+            }
+            
+            save_user_settings($user_id, $settings);
+            
+            $panel = settings_panel($user_id);
+            editMessage($chat_id, $msg_id, $panel['text'], $panel['keyboard']);
+        }
+        elseif ($data == 'back_settings') {
+            $panel = settings_panel($user_id);
+            editMessage($chat_id, $msg_id, $panel['text'], $panel['keyboard']);
+            answerCallbackQuery($query['id'], "Back to main settings");
+        }
+        elseif (strpos($data, 'admin_') === 0) {
+            if ($user_id != ADMIN_ID) {
+                answerCallbackQuery($query['id'], "Unauthorized", true);
+                return;
+            }
+            
+            $action = str_replace('admin_', '', $data);
+            
+            if ($action == 'stats') {
+                $stats = json_decode(file_get_contents(STATS_FILE), true);
+                $pdo = new PDO("sqlite:" . DB_FILE);
+                $total = $pdo->query("SELECT COUNT(*) FROM movie_metadata")->fetchColumn();
+                $users = json_decode(file_get_contents(USERS_FILE), true);
+                $text = "📊 **System Stats**\n\n";
+                $text .= "• Movies: $total\n";
+                $text .= "• Users: " . count($users['users']) . "\n";
+                $text .= "• Searches: {$stats['total_searches']}\n";
+                $text .= "• Requests: {$stats['total_requests']}\n";
+                $text .= "• Auto Scan: " . ($stats['auto_scan'] ? 'ON' : 'OFF') . "\n";
+                $text .= "• Last Scan: {$stats['last_scan']}\n";
+                editMessage($chat_id, $msg_id, $text);
+                answerCallbackQuery($query['id'], "Stats updated");
+            }
+            elseif ($action == 'scan_toggle') {
+                $stats = json_decode(file_get_contents(STATS_FILE), true);
+                $stats['auto_scan'] = !$stats['auto_scan'];
+                file_put_contents(STATS_FILE, json_encode($stats, JSON_PRETTY_PRINT));
+                admin_panel($chat_id);
+                answerCallbackQuery($query['id'], "Auto Scan " . ($stats['auto_scan'] ? 'ON' : 'OFF'));
+            }
+            elseif ($action == 'scan_now') {
+                answerCallbackQuery($query['id'], "Scanning started...");
+                editMessage($chat_id, $msg_id, "🔄 Scanning all channels...");
+                foreach ($channel_list as $ch) {
+                    scan_channel_old_posts($ch['id'], 50);
+                }
+                editMessage($chat_id, $msg_id, "✅ Scan complete!");
+                admin_panel($chat_id);
+            }
+            elseif ($action == 'users') {
+                $users = json_decode(file_get_contents(USERS_FILE), true);
+                $text = "👥 **Users List**\n\n";
+                $i = 1;
+                foreach ($users['users'] as $uid => $udata) {
+                    $text .= "$i. @{$udata['username']} | Searches: {$udata['searches']} | Requests: {$udata['requests']}\n";
+                    $i++;
+                    if ($i > 20) {
+                        $text .= "... and " . (count($users['users']) - 20) . " more";
+                        break;
+                    }
+                }
+                editMessage($chat_id, $msg_id, $text);
+                answerCallbackQuery($query['id'], "Users list");
+            }
+            elseif ($action == 'cleanup') {
+                $count = cleanup_temp();
+                editMessage($chat_id, $msg_id, "✅ Cleaned $count temp files");
+                answerCallbackQuery($query['id'], "Cleanup done");
+            }
+            elseif ($action == 'backup') {
+                $dir = backup_all();
+                editMessage($chat_id, $msg_id, "✅ Backup created at: $dir");
+                answerCallbackQuery($query['id'], "Backup complete");
+            }
+        }
+        elseif ($data == 'back_main') {
+            deleteMessage($chat_id, $msg_id);
+            answerCallbackQuery($query['id'], "Back to main");
         }
     }
-
-    if (date('H:i') == '00:00') auto_backup();
-    if (date('H:i') == '08:00') send_daily_digest();
-}
-
-// Manual save test function
-if (isset($_GET['test_save'])) {
-    function manual_save_to_csv($movie_name, $message_id) {
-        $entry = [$movie_name, $message_id, date('d-m-Y'), ''];
-        $handle = fopen(CSV_FILE, "a");
-        if ($handle !== FALSE) {
-            fputcsv($handle, $entry);
-            fclose($handle);
-            @chmod(CSV_FILE, 0666);
-            return true;
-        }
-        return false;
-    }
-    
-    manual_save_to_csv("Metro In Dino (2025)", 1924);
-    manual_save_to_csv("Metro In Dino 2025 WebRip 480p x265 HEVC 10bit Hindi ESubs", 1925);
-    manual_save_to_csv("Metro In Dino (2025) Hindi 720p HEVC HDRip x265 AAC 5.1 ESubs", 1926);
-    manual_save_to_csv("Metro In Dino (2025) Hindi 720p HDRip x264 AAC 5.1 ESubs", 1927);
-    manual_save_to_csv("Metro In Dino (2025) Hindi 1080p HDRip x264 AAC 5.1 ESubs", 1928);
-    
-    echo "✅ All 5 movies manually save ho gayi!<br>";
-    echo "📊 <a href='?check_csv=1'>Check CSV</a> | ";
-    echo "<a href='?setwebhook=1'>Reset Webhook</a>";
-    exit;
-}
-
-// Check CSV content
-if (isset($_GET['check_csv'])) {
-    echo "<h3>CSV Content:</h3>";
-    if (file_exists(CSV_FILE)) {
-        $lines = file(CSV_FILE);
-        foreach ($lines as $line) {
-            echo htmlspecialchars($line) . "<br>";
-        }
-    } else {
-        echo "❌ CSV file not found!";
-    }
-    exit;
-}
-
-if (php_sapi_name() === 'cli' || isset($_GET['setwebhook'])) {
-    $webhook_url = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? "https" : "http") . "://$_SERVER[HTTP_HOST]$_SERVER[REQUEST_URI]";
-    $result = apiRequest('setWebhook', ['url' => $webhook_url]);
-    echo "<h1>Webhook Setup</h1>";
-    echo "<p>Result: " . htmlspecialchars($result) . "</p>";
-    echo "<p>Webhook URL: " . htmlspecialchars($webhook_url) . "</p>";
-    $bot_info = json_decode(apiRequest('getMe'), true);
-    if ($bot_info && isset($bot_info['ok']) && $bot_info['ok']) {
-        echo "<h2>Bot Info</h2>";
-        echo "<p>Name: " . htmlspecialchars($bot_info['result']['first_name']) . "</p>";
-        echo "<p>Username: @" . htmlspecialchars($bot_info['result']['username']) . "</p>";
-        echo "<p>Channel: @EntertainmentTadka786</p>";
-    }
-    exit;
 }
 
 if (!isset($update) || !$update) {
-    $stats = get_stats();
-    $users_data = json_decode(file_get_contents(USERS_FILE), true);
+    $stats = json_decode(file_get_contents(STATS_FILE), true);
+    $pdo = new PDO("sqlite:" . DB_FILE);
+    $total = $pdo->query("SELECT COUNT(*) FROM movie_metadata")->fetchColumn();
+    $users = json_decode(file_get_contents(USERS_FILE), true);
+    
     echo "<h1>🎬 Entertainment Tadka Bot</h1>";
-    echo "<p><strong>Telegram Channel:</strong> @EntertainmentTadka786</p>";
+    echo "<p><strong>Channel:</strong> @EntertainmentTadka786</p>";
     echo "<p><strong>Status:</strong> ✅ Running</p>";
-    echo "<p><strong>Total Movies:</strong> " . ($stats['total_movies'] ?? 0) . "</p>";
-    echo "<p><strong>Total Users:</strong> " . count($users_data['users'] ?? []) . "</p>";
-    echo "<p><strong>Total Searches:</strong> " . ($stats['total_searches'] ?? 0) . "</p>";
-    echo "<h3>🚀 Quick Setup</h3>";
-    echo "<p><a href='?setwebhook=1'>Set Webhook Now</a></p>";
-    echo "<h3>📋 Available Commands</h3>";
-    echo "<ul>";
-    echo "<li><code>/start</code> - Welcome message</li>";
-    echo "<li><code>/checkdate</code> - Date-wise stats</li>";
-    echo "<li><code>/totalupload</code> - Upload statistics</li>";
-    echo "<li><code>/testcsv</code> - View all movies</li>";
-    echo "<li><code>/checkcsv</code> - Check CSV data</li>";
-    echo "<li><code>/help</code> - Help message</li>";
-    echo "<li><code>/stats</code> - Admin statistics</li>";
-    echo "</ul>";
+    echo "<p><strong>Total Movies:</strong> $total</p>";
+    echo "<p><strong>Total Users:</strong> " . count($users['users']) . "</p>";
+    echo "<p><strong>Total Searches:</strong> {$stats['total_searches']}</p>";
+    echo "<p><a href='?setwebhook=1'>Set Webhook</a></p>";
 }
-    echo "<!-- Bot is running -->";
+
+if (isset($_GET['setwebhook'])) {
+    $url = (isset($_SERVER['HTTPS']) ? 'https' : 'http') . "://$_SERVER[HTTP_HOST]$_SERVER[REQUEST_URI]";
+    $url = str_replace('?setwebhook=1', '', $url);
+    $result = apiRequest('setWebhook', ['url' => $url]);
+    echo "<h2>Webhook Set</h2>";
+    echo "<pre>" . htmlspecialchars($result) . "</pre>";
+    exit;
+}
+
+if (isset($_GET['init_scan'])) {
+    foreach ($channel_list as $ch) {
+        scan_channel_old_posts($ch['id'], 100);
+    }
+    echo "✅ Initial scan complete!";
+    exit;
+}
 ?>
