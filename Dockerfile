@@ -1,60 +1,26 @@
 FROM php:8.2-apache
 
-# Yahan paste karo
-ENV BOT_TOKEN=8315381064:AAGk0FGVGmB8j5SjpBvW3rD3_kQHe_hyOWU
+# Enable Apache modules
+RUN a2enmod rewrite
 
-RUN docker-php-ext-install mysqli
-
-COPY . /var/www/html/
-RUN chown -R www-data:www-data /var/www/html && chmod -R 755 /var/www/html
-
-
-# System dependencies install karo
-RUN apt-get update && apt-get install -y \
-    libzip-dev \
-    unzip \
-    && docker-php-ext-install zip
-
-# Composer install karo
-COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
-
-# Apache configuration
-RUN echo "ServerName localhost" >> /etc/apache2/apache2.conf
-RUN a2enmod rewrite headers
-
-# Document root set karo
-ENV APACHE_DOCUMENT_ROOT /var/www/html
-RUN sed -ri -e 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf
-RUN sed -ri -e 's!/var/www/!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/apache2.conf /etc/apache2/conf-available/*.conf
-
-# Working directory set karo
+# Set working directory
 WORKDIR /var/www/html
 
-# Copy application files
-COPY . .
+# Copy all files
+COPY . /var/www/html/
 
-# File permissions set karo (FIXED)
+# Set proper permissions
 RUN chown -R www-data:www-data /var/www/html \
     && chmod -R 755 /var/www/html \
-    && touch movies.csv users.json error.log \
-    && chmod 666 movies.csv users.json error.log
+    && chmod 666 /var/www/html/*.json \
+    && chmod 666 /var/www/html/*.csv \
+    && chmod 777 /var/www/html/backups/
 
-# Port expose karo
-EXPOSE 80
+# Configure Apache to use index.php as default
+RUN sed -i 's/DirectoryIndex index.html/DirectoryIndex index.php index.html/' /etc/apache2/mods-enabled/dir.conf
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost/ || exit 1
+# Expose port 10000 (Render uses this)
+EXPOSE 10000
 
-# File permissions set karo
-RUN chown -R www-data:www-data /var/www/html \
-    && chmod -R 755 /var/www/html \
-    && touch movies.csv users.json error.log \
-    && chmod 666 movies.csv users.json error.log
-
-# Port expose karo
-EXPOSE 80
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost/ || exit 1
+# Use Render's PORT environment variable
+CMD sed -i "s/80/${PORT:-10000}/g" /etc/apache2/ports.conf && apache2-foreground
