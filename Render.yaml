@@ -1,6 +1,21 @@
 services:
   - type: web
-    name: telegram-bot
-    env: docker
+    name: mna-bot-786
+    runtime: docker
+    repo: https://github.com/EntertainmentTadka786/MNA_BOT_786
     plan: free
-    branch: main
+    envVars:
+      - key: BOT_TOKEN
+        value: 8315381064:AAGk0FGVGmB8j5SjpBvW3rD3_kQHe_hyOWU
+      - key: API_ID
+        value: 21944581
+      - key: API_HASH
+        value: 7b1c174a5cd3466e25a976c39a791737
+      - key: ADMIN_ID
+        value: 1080317415
+    healthCheckPath: /
+    autoDeploy: true
+    disk:
+      name: sqlite-data
+      mountPath: /var/www/html/data
+      sizeGB: 1
