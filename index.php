@@ -1045,4 +1045,5 @@ if (!isset($update) || !$update) {
     echo "<li><code>/stats</code> - Admin statistics</li>";
     echo "</ul>";
 }
+    echo "<!-- Bot is running -->";
 ?>
